@@ -1,0 +1,197 @@
+{
+  "name": "03 - Retraining / Knowledge Sharing 21-Day Reminder (Q4 -> Mar 31 Rollover)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "a1b2c3d4-0303-4000-8000-000000000001",
+      "name": "Schedule Daily 08:30 WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.APP_INTERNAL_URL || 'http://app:3000') + '/api/webhooks/n8n/digests' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-N8N-API-Key",
+              "value": "={{ $env.N8N_API_KEY }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-0303-4000-8000-000000000002",
+      "name": "Fetch Retraining Due Items",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first()?.json ?? {};\nconst root = raw.data ?? raw.digests ?? raw;\nconst source = root.retraining_21d ?? root.retraining_reminders ?? root.retraining ?? root.retraining_due ?? root.retraining_obligations ?? [];\n\nconst esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst pickEmail = (candidates, fallback) => {\n  for (const v of candidates) {\n    if (typeof v === 'string' && v.trim().length > 0) return v.trim();\n  }\n  return fallback;\n};\n\n// Compute Q4 (Oct 1 - Dec 31) -> March 31 next year rollover if deadline_date is absent\nconst resolveDeadline = (item) => {\n  if (item.deadline_date) return String(item.deadline_date).slice(0, 10);\n  if (!item.completion_date) return '-';\n  const rawDate = String(item.completion_date).trim();\n  const m = rawDate.match(/^(\\d{4})-(\\d{2})-(\\d{2})/);\n  if (m) {\n    const year = Number(m[1]);\n    const month = Number(m[2]);\n    if (month >= 1 && month <= 12) {\n      return month >= 10 ? `${year + 1}-03-31` : `${year}-12-31`;\n    }\n  }\n  const d = new Date(rawDate);\n  if (Number.isNaN(d.getTime())) return '-';\n  const year = d.getUTCFullYear();\n  const month = d.getUTCMonth() + 1;\n  return month >= 10 ? `${year + 1}-03-31` : `${year}-12-31`;\n};\n\nconst items = (Array.isArray(source) ? source : []).filter((item) => {\n  if (!item || typeof item !== 'object') return false;\n  return String(item.status || '').toUpperCase() !== 'VERIFIED';\n});\n\nif (items.length === 0) {\n  return [{ json: { send: false, reason: 'No 21-day Retraining reminders due today' } }];\n}\n\nconst appBaseUrl = ($env.APP_BASE_URL || 'http://localhost:3000').replace(/\\/$/, '');\nconst defaultAdmin = pickEmail([$env.TD_ADMIN_EMAIL], 'academy-admin@ikpp.co.id');\nconst todayStr = new Date().toISOString().slice(0, 10);\n\nconst byRecipient = new Map();\nfor (const item of items) {\n  const to = pickEmail([item.email, item.employee_email, item.superior_email], defaultAdmin);\n  if (!byRecipient.has(to)) {\n    byRecipient.set(to, []);\n  }\n  byRecipient.get(to).push(item);\n}\n\nconst output = [];\nfor (const [to, rows] of byRecipient.entries()) {\n  const rowsHtml = rows.map((r) => {\n    const deadline = resolveDeadline(r);\n    const isOverdue = deadline !== '-' && deadline < todayStr;\n    const statusHtml = isOverdue\n      ? '<span style=\"color:#7A1C24;font-weight:bold;\">OVERDUE</span>'\n      : `<span style=\"color:#2E6F40;font-weight:bold;\">${esc(r.status || 'PENDING')}</span>`;\n    return `\n      <tr>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(r.nik || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(r.full_name || r.employee_name || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(r.external_training_title || r.training_title || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(String(r.completion_date || '-').slice(0, 10))}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;font-weight:700;\">${esc(deadline)}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${statusHtml}</td>\n      </tr>\n    `;\n  }).join('');\n\n  const html = `\n    <div style=\"font-family:Arial,sans-serif;color:#0F172A;max-width:860px;\">\n      <h2 style=\"color:#2E6F40;border-bottom:2px solid #2E6F40;padding-bottom:6px;\">Pengingat Kewajiban Retraining / Knowledge Sharing (21-Hari)</h2>\n      <p>Sesuai SOP <strong>DR/OP/02</strong>, peserta training eksternal wajib melaksanakan sesi <em>Knowledge Sharing / Retraining</em> sebelum batas waktu (<strong>31 Des</strong>, atau <strong>31 Mar tahun berikutnya</strong> untuk training selesai Q4 Okt–Des):</p>\n      <table style=\"width:100%;border-collapse:collapse;font-size:13px;\">\n        <thead>\n          <tr style=\"background:#F1F5F9;text-align:left;\">\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">NIK</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Nama</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Judul Training Eksternal</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Tgl Selesai</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Batas Waktu</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Status</th>\n          </tr>\n        </thead>\n        <tbody>${rowsHtml}</tbody>\n      </table>\n      <p style=\"margin-top:16px;\"><a href=\"${esc(appBaseUrl)}/retraining\" style=\"background:#2E6F40;color:#FFFFFF;padding:10px 16px;text-decoration:none;border-radius:4px;font-weight:bold;\">Update Jadwal / Link Slide &amp; Verifikasi Ka. Seksi</a></p>\n    </div>\n  `;\n\n  output.push({\n    json: {\n      send: true,\n      to,\n      subject: `[IKPP T&D] Pengingat Retraining 21-Hari (${todayStr}) — ${rows.length} Kewajiban Aktif`,\n      html,\n      item_count: rows.length\n    }\n  });\n}\n\nreturn output;"
+      },
+      "id": "a1b2c3d4-0303-4000-8000-000000000003",
+      "name": "Build 21-Day Retraining Digests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-retraining-send",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0303-4000-8000-000000000004",
+      "name": "Has Due Retraining Reminders?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_FROM || 'academy@ikpp.co.id' }}",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0303-4000-8000-000000000005",
+      "name": "Send Retraining Reminder Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        240
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "ikpp-exchange-smtp",
+          "name": "IKPP Exchange SMTP Relay"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Daily 08:30 WIB": {
+      "main": [
+        [
+          {
+            "node": "Fetch Retraining Due Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Retraining Due Items": {
+      "main": [
+        [
+          {
+            "node": "Build 21-Day Retraining Digests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build 21-Day Retraining Digests": {
+      "main": [
+        [
+          {
+            "node": "Has Due Retraining Reminders?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Due Retraining Reminders?": {
+      "main": [
+        [
+          {
+            "node": "Send Retraining Reminder Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jakarta",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "last"
+  },
+  "versionId": "33333333-3333-4333-8333-333333333303",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "ikpp-td-platform"
+  },
+  "tags": [
+    {
+      "name": "ikpp-td"
+    },
+    {
+      "name": "retraining-21d"
+    }
+  ]
+}

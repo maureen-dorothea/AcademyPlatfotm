@@ -1,0 +1,197 @@
+{
+  "name": "01 - RATT Daily Digest (H-14 / H-3 / H-2 Catering Lock / H-1)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "a1b2c3d4-0101-4000-8000-000000000001",
+      "name": "Schedule Daily 07:00 WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.APP_INTERNAL_URL || 'http://app:3000') + '/api/webhooks/n8n/digests' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-N8N-API-Key",
+              "value": "={{ $env.N8N_API_KEY }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-0101-4000-8000-000000000002",
+      "name": "Fetch RATT Digests",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first()?.json ?? {};\nconst root = raw.data ?? raw.digests ?? raw;\nconst rattSource = root.ratt_reminders ?? root.ratt ?? root.ratt_events ?? [];\n\nconst esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst pickEmail = (candidates, fallback) => {\n  for (const v of candidates) {\n    if (typeof v === 'string' && v.trim().length > 0) return v.trim();\n  }\n  return fallback;\n};\n\nlet items = [];\nif (Array.isArray(rattSource)) {\n  items = rattSource\n    .filter((e) => e && typeof e === 'object')\n    .map((e) => ({\n      ...e,\n      tier: String(e.tier ?? e.reminder_tier ?? (e.days_until != null ? `H-${e.days_until}` : 'H-14')).toUpperCase()\n    }));\n} else if (rattSource && typeof rattSource === 'object') {\n  const tierMap = [\n    ['h14', 'H-14'], ['H-14', 'H-14'],\n    ['h3', 'H-3'], ['H-3', 'H-3'],\n    ['h2', 'H-2'], ['H-2', 'H-2'], ['h2_catering', 'H-2'], ['h2_catering_lock', 'H-2'],\n    ['h1', 'H-1'], ['H-1', 'H-1']\n  ];\n  for (const [key, label] of tierMap) {\n    if (Array.isArray(rattSource[key])) {\n      for (const e of rattSource[key].filter((x) => x && typeof x === 'object')) {\n        items.push({ ...e, tier: label });\n      }\n    }\n  }\n}\n\nif (items.length === 0) {\n  return [{ json: { send: false, reason: 'No due RATT reminders today' } }];\n}\n\nconst appBaseUrl = ($env.APP_BASE_URL || 'http://localhost:3000').replace(/\\/$/, '');\nconst defaultAdmin = pickEmail([$env.TD_ADMIN_EMAIL], 'academy-admin@ikpp.co.id');\nconst gaCateringEmail = pickEmail([$env.GA_CATERING_EMAIL], 'ga-catering@ikpp.co.id');\n\nconst byRecipient = new Map();\nconst h2CateringItems = [];\n\nfor (const ev of items) {\n  const recipient = pickEmail([ev.coordinator_email, ev.recipient_email], defaultAdmin);\n  if (!byRecipient.has(recipient)) {\n    byRecipient.set(recipient, []);\n  }\n  byRecipient.get(recipient).push(ev);\n  if (ev.tier === 'H-2' || ev.days_until === 2) {\n    h2CateringItems.push(ev);\n  }\n}\n\nconst tierAction = (tier) => {\n  switch (tier) {\n    case 'H-14': return 'Konfirmasi Roster Primary + Buffer & Ketersediaan Instruktur';\n    case 'H-3': return 'Distribusi Undangan & Materi Pre-Work Peserta';\n    case 'H-2': return 'LOCK Catering Pax & Ruangan (Hard Cutoff)';\n    case 'H-1': return 'Cek Kesiapan Ruang, RFID Reader & Proyektor QR';\n    default: return 'Tinjau Kesiapan Pelaksanaan RATT';\n  }\n};\n\nconst output = [];\nconst todayStr = new Date().toISOString().slice(0, 10);\n\nfor (const [to, events] of byRecipient.entries()) {\n  const rowsHtml = events.map((ev) => `\n    <tr>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;font-weight:700;color:${ev.tier === 'H-2' || ev.tier === 'H-1' ? '#7A1C24' : '#2E6F40'};\">${esc(ev.tier)}</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(ev.event_code || ev.id)}</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(ev.training_title || 'Untitled Training')}</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(ev.target_section || '-')}</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(ev.planned_date || ev.actual_date || '-')}</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(ev.room_name || '-')} (${esc(ev.catering_pax ?? 0)} pax)</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(tierAction(ev.tier))}</td>\n    </tr>\n  `).join('');\n\n  const html = `\n    <div style=\"font-family:Arial,sans-serif;color:#0F172A;max-width:900px;\">\n      <h2 style=\"color:#2E6F40;border-bottom:2px solid #2E6F40;padding-bottom:6px;\">PT. IKPP T&amp;D — Daily RATT Schedule Digest (${esc(todayStr)})</h2>\n      <p>Berikut daftar aktivitas RATT (SOP <strong>DR/OP/02</strong>) yang memerlukan tindak lanjut hari ini (${events.length} sesi):</p>\n      <table style=\"width:100%;border-collapse:collapse;font-size:13px;\">\n        <thead>\n          <tr style=\"background:#F1F5F9;text-align:left;\">\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Milestone</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Kode</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Judul Training</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Seksi</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Tanggal</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Ruang &amp; Pax</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Tindakan Wajib</th>\n          </tr>\n        </thead>\n        <tbody>${rowsHtml}</tbody>\n      </table>\n      <p style=\"margin-top:16px;\"><a href=\"${esc(appBaseUrl)}/events\" style=\"background:#2E6F40;color:#FFFFFF;padding:10px 16px;text-decoration:none;border-radius:4px;font-weight:bold;\">Buka Dashboard RATT</a></p>\n    </div>\n  `;\n\n  output.push({\n    json: {\n      send: true,\n      to,\n      subject: `[IKPP T&D] RATT Daily Digest (${todayStr}) — ${events.length} Sesi Perlu Tindak Lanjut`,\n      html,\n      item_count: events.length,\n      digest_type: 'ratt_coordinator'\n    }\n  });\n}\n\nif (h2CateringItems.length > 0) {\n  const cateringRows = h2CateringItems.map((ev) => `\n    <tr>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(ev.event_code || ev.id)}</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(ev.training_title || 'Untitled Training')}</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(ev.planned_date || ev.actual_date || '-')}</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(ev.room_name || '-')}</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;font-weight:700;\">${esc(ev.catering_pax ?? 0)} pax</td>\n      <td style=\"padding:8px;border:1px solid #CBD5E1;\">${ev.catering_locked ? 'LOCKED' : 'PENDING LOCK'}</td>\n    </tr>\n  `).join('');\n\n  output.push({\n    json: {\n      send: true,\n      to: gaCateringEmail,\n      subject: `[IKPP GA Catering] H-2 Lock Konsumsi & Ruang Training (${todayStr}) — ${h2CateringItems.length} Sesi`,\n      html: `\n        <div style=\"font-family:Arial,sans-serif;color:#0F172A;max-width:800px;\">\n          <h2 style=\"color:#7A1C24;border-bottom:2px solid #7A1C24;padding-bottom:6px;\">H-2 Catering &amp; Room Hard Lock (${esc(todayStr)})</h2>\n          <p>Mohon finalisasi konsumsi dan ruangan untuk sesi training H-2 berikut:</p>\n          <table style=\"width:100%;border-collapse:collapse;font-size:13px;\">\n            <thead>\n              <tr style=\"background:#F1F5F9;text-align:left;\">\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Kode</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Judul Training</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Tanggal</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Ruangan</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Pax</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Status Lock</th>\n              </tr>\n            </thead>\n            <tbody>${cateringRows}</tbody>\n          </table>\n        </div>\n      `,\n      item_count: h2CateringItems.length,\n      digest_type: 'ga_catering_h2'\n    }\n  });\n}\n\nreturn output;"
+      },
+      "id": "a1b2c3d4-0101-4000-8000-000000000003",
+      "name": "Build RATT & H-2 Catering Digests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-ratt-send",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0101-4000-8000-000000000004",
+      "name": "Has Due RATT Digests?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_FROM || 'academy@ikpp.co.id' }}",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0101-4000-8000-000000000005",
+      "name": "Send RATT Digest Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        240
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "ikpp-exchange-smtp",
+          "name": "IKPP Exchange SMTP Relay"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Daily 07:00 WIB": {
+      "main": [
+        [
+          {
+            "node": "Fetch RATT Digests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch RATT Digests": {
+      "main": [
+        [
+          {
+            "node": "Build RATT & H-2 Catering Digests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build RATT & H-2 Catering Digests": {
+      "main": [
+        [
+          {
+            "node": "Has Due RATT Digests?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Due RATT Digests?": {
+      "main": [
+        [
+          {
+            "node": "Send RATT Digest Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jakarta",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "last"
+  },
+  "versionId": "11111111-1111-4111-8111-111111111101",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "ikpp-td-platform"
+  },
+  "tags": [
+    {
+      "name": "ikpp-td"
+    },
+    {
+      "name": "ratt-digest"
+    }
+  ]
+}

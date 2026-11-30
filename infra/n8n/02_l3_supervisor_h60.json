@@ -1,0 +1,197 @@
+{
+  "name": "02 - H+60 Supervisor L3 Behavior Evaluation Trigger (Mandatory/Key Sessions Only)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8 * * *"
+            }
+          ]
+        }
+      },
+      "id": "a1b2c3d4-0202-4000-8000-000000000001",
+      "name": "Schedule Daily 08:00 WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.APP_INTERNAL_URL || 'http://app:3000') + '/api/webhooks/n8n/digests' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-N8N-API-Key",
+              "value": "={{ $env.N8N_API_KEY }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-0202-4000-8000-000000000002",
+      "name": "Fetch H+60 L3 Due Items",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first()?.json ?? {};\nconst root = raw.data ?? raw.digests ?? raw;\nconst l3Source = root.l3_due ?? root.l3_evaluations ?? root.l3_reminders ?? root.l3 ?? [];\n\nconst esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst pickEmail = (candidates, fallback) => {\n  for (const v of candidates) {\n    if (typeof v === 'string' && v.trim().length > 0) return v.trim();\n  }\n  return fallback;\n};\n\n// Enforce mandatory/key sessions only (is_l3_required !== false, 0, 'false', '0')\nconst dueItems = (Array.isArray(l3Source) ? l3Source : []).filter((item) => {\n  if (!item || typeof item !== 'object') return false;\n  if (\n    item.is_l3_required === false ||\n    item.is_l3_required === 0 ||\n    String(item.is_l3_required).trim().toLowerCase() === 'false' ||\n    String(item.is_l3_required).trim() === '0'\n  ) return false;\n  return true;\n});\n\nif (dueItems.length === 0) {\n  return [{ json: { send: false, reason: 'No H+60 L3 evaluations due today' } }];\n}\n\nconst appBaseUrl = ($env.APP_BASE_URL || 'http://localhost:3000').replace(/\\/$/, '');\nconst defaultAdmin = pickEmail([$env.TD_ADMIN_EMAIL], 'academy-admin@ikpp.co.id');\n\nconst bySupervisor = new Map();\nfor (const item of dueItems) {\n  const email = pickEmail([item.superior_email, item.supervisor_email], defaultAdmin);\n  if (!bySupervisor.has(email)) {\n    bySupervisor.set(email, {\n      superiorName: item.superior_name || item.supervisor_name || 'Supervisor / Ka. Seksi',\n      rows: []\n    });\n  }\n  bySupervisor.get(email).rows.push(item);\n}\n\nconst output = [];\nconst todayStr = new Date().toISOString().slice(0, 10);\n\nfor (const [to, group] of bySupervisor.entries()) {\n  const rowsHtml = group.rows.map((r) => {\n    const overdueDays = Number(r.days_overdue ?? 0);\n    const statusBadge = overdueDays >= 14\n      ? '<span style=\"color:#7A1C24;font-weight:bold;\">ESCALATED (+14d)</span>'\n      : overdueDays >= 7\n        ? '<span style=\"color:#7A1C24;font-weight:bold;\">OVERDUE (+7d)</span>'\n        : '<span style=\"color:#2E6F40;font-weight:bold;\">DUE H+60</span>';\n    return `\n      <tr>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(r.nik || r.employee_nik || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(r.full_name || r.employee_name || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(r.training_title || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(r.completed_at || r.completion_date || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${statusBadge}</td>\n      </tr>\n    `;\n  }).join('');\n\n  const html = `\n    <div style=\"font-family:Arial,sans-serif;color:#0F172A;max-width:860px;\">\n      <h2 style=\"color:#2E6F40;border-bottom:2px solid #2E6F40;padding-bottom:6px;\">Evaluasi Perilaku L3 (H+60 Hari) — SOP DR/OP/02</h2>\n      <p>Yth. <strong>${esc(group.superiorName)}</strong>,</p>\n      <p>Mohon kesediaan Anda untuk mengisi <strong>Evaluasi Kirkpatrick Level 3 (Observasi Perilaku Kerja H+60)</strong> bagi ${group.rows.length} peserta training wajib/kunci berikut:</p>\n      <table style=\"width:100%;border-collapse:collapse;font-size:13px;\">\n        <thead>\n          <tr style=\"background:#F1F5F9;text-align:left;\">\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">NIK</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Nama Karyawan</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Judul Training</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Tanggal Selesai</th>\n            <th style=\"padding:8px;border:1px solid #CBD5E1;\">Status</th>\n          </tr>\n        </thead>\n        <tbody>${rowsHtml}</tbody>\n      </table>\n      <p style=\"margin-top:16px;\"><a href=\"${esc(appBaseUrl)}/evaluations\" style=\"background:#2E6F40;color:#FFFFFF;padding:10px 16px;text-decoration:none;border-radius:4px;font-weight:bold;\">Isi Evaluasi L3 Sekarang</a></p>\n      <p style=\"font-size:12px;color:#334155;\">Catatan: Evaluasi L3 hanya diwajibkan untuk sesi mandatory/kunci (is_l3_required=true) guna menghitung Final TEI (0.20 L1 + 0.40 L2 + 0.40 L3).</p>\n    </div>\n  `;\n\n  output.push({\n    json: {\n      send: true,\n      to,\n      subject: `[IKPP T&D] Permintaan Evaluasi L3 H+60 (${todayStr}) — ${group.rows.length} Peserta`,\n      html,\n      item_count: group.rows.length\n    }\n  });\n}\n\nreturn output;"
+      },
+      "id": "a1b2c3d4-0202-4000-8000-000000000003",
+      "name": "Group Mandatory L3 by Supervisor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-l3-send",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0202-4000-8000-000000000004",
+      "name": "Has Due L3 Evaluations?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_FROM || 'academy@ikpp.co.id' }}",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0202-4000-8000-000000000005",
+      "name": "Send Supervisor L3 Digest",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        240
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "ikpp-exchange-smtp",
+          "name": "IKPP Exchange SMTP Relay"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Daily 08:00 WIB": {
+      "main": [
+        [
+          {
+            "node": "Fetch H+60 L3 Due Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch H+60 L3 Due Items": {
+      "main": [
+        [
+          {
+            "node": "Group Mandatory L3 by Supervisor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Group Mandatory L3 by Supervisor": {
+      "main": [
+        [
+          {
+            "node": "Has Due L3 Evaluations?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Due L3 Evaluations?": {
+      "main": [
+        [
+          {
+            "node": "Send Supervisor L3 Digest",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jakarta",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "last"
+  },
+  "versionId": "22222222-2222-4222-8222-222222222202",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "ikpp-td-platform"
+  },
+  "tags": [
+    {
+      "name": "ikpp-td"
+    },
+    {
+      "name": "l3-supervisor"
+    }
+  ]
+}

@@ -1,0 +1,197 @@
+{
+  "name": "04 - Statutory Cert Expiry (H-90/60/30) & Service Bond (Ikatan Dinas) Alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "a1b2c3d4-0404-4000-8000-000000000001",
+      "name": "Schedule Daily 07:30 WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.APP_INTERNAL_URL || 'http://app:3000') + '/api/webhooks/n8n/digests' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-N8N-API-Key",
+              "value": "={{ $env.N8N_API_KEY }}"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "a1b2c3d4-0404-4000-8000-000000000002",
+      "name": "Fetch Cert & Service Bond Alerts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const raw = $input.first()?.json ?? {};\nconst root = raw.data ?? raw.digests ?? raw;\n\nconst certSource = root.cert_expiry ?? root.cert_alerts ?? root.certifications ?? [];\nconst bondSource = root.service_bond_alerts ?? root.service_bonds ?? root.bond_alerts ?? [];\n\nconst esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst pickEmail = (candidates, fallback) => {\n  for (const v of candidates) {\n    if (typeof v === 'string' && v.trim().length > 0) return v.trim();\n  }\n  return fallback;\n};\nconst formatIdr = (n) => {\n  const num = Number(n ?? 0);\n  return Number.isFinite(num) && num > 0 ? `Rp ${num.toLocaleString('id-ID')}` : '-';\n};\n\nconst certs = (Array.isArray(certSource) ? certSource : []).filter((x) => x && typeof x === 'object');\nconst bonds = (Array.isArray(bondSource) ? bondSource : []).filter((x) => x && typeof x === 'object');\n\nif (certs.length === 0 && bonds.length === 0) {\n  return [{ json: { send: false, reason: 'No statutory certification or service bond alerts today' } }];\n}\n\nconst appBaseUrl = ($env.APP_BASE_URL || 'http://localhost:3000').replace(/\\/$/, '');\nconst tdAdminEmail = pickEmail([$env.TD_ADMIN_EMAIL], 'academy-admin@ikpp.co.id');\nconst hrisAlertEmail = pickEmail([$env.HRIS_ALERT_EMAIL], 'hris-ops@ikpp.co.id');\nconst todayStr = new Date().toISOString().slice(0, 10);\nconst output = [];\n\nif (certs.length > 0) {\n  const certRows = certs.map((c) => {\n    const tier = String(c.alert_tier || c.tier || 'H-90').toUpperCase();\n    const isCritical = tier === 'EXPIRED' || tier === 'H-30';\n    const gap = c.gap != null\n      ? c.gap\n      : Math.max(0, Number(c.required_qty ?? 0) - Number(c.active_employed_holders ?? 0));\n    return `\n      <tr>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;font-weight:700;color:${isCritical ? '#7A1C24' : '#334155'};\">${esc(tier)}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(c.cert_name || c.cert_code || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(c.authority || c.regulator || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(c.section || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(c.holder_name || c.holder_nik || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(String(c.expiry_date || '-').slice(0, 10))}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;font-weight:700;color:${gap > 0 ? '#7A1C24' : '#2E6F40'};\">${esc(gap)}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(c.lowest_vendor_name || c.vendor_name || '-')} (${esc(formatIdr(c.lowest_vendor_price_idr ?? c.lowest_vendor_quote_idr ?? c.vendor_quote_idr))})</td>\n      </tr>\n    `;\n  }).join('');\n\n  output.push({\n    json: {\n      send: true,\n      to: tdAdminEmail,\n      subject: `[IKPP Compliance] Alert Sertifikasi Wajib H-90/60/30 (${todayStr}) — ${certs.length} Lisensi`,\n      html: `\n        <div style=\"font-family:Arial,sans-serif;color:#0F172A;max-width:960px;\">\n          <h2 style=\"color:#7A1C24;border-bottom:2px solid #7A1C24;padding-bottom:6px;\">Alert Sertifikasi Regulasi (Kemnaker / ESDM / KLHK / Halal) — ${esc(todayStr)}</h2>\n          <p>Berikut lisensi wajib yang mendekati masa berlaku habis atau memiliki selisih kuota aktif (JML-aware: <code>Gap = Required - Active_Employed_Holders</code>):</p>\n          <table style=\"width:100%;border-collapse:collapse;font-size:13px;\">\n            <thead>\n              <tr style=\"background:#F1F5F9;text-align:left;\">\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Tier</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Sertifikasi</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Regulator</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Seksi</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Pemegang</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Expired</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Gap</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Vendor Termurah</th>\n              </tr>\n            </thead>\n            <tbody>${certRows}</tbody>\n          </table>\n          <p style=\"margin-top:16px;\"><a href=\"${esc(appBaseUrl)}/certifications\" style=\"background:#2E6F40;color:#FFFFFF;padding:10px 16px;text-decoration:none;border-radius:4px;font-weight:bold;\">Buka Matriks Sertifikasi</a></p>\n        </div>\n      `,\n      alert_type: 'statutory_cert',\n      item_count: certs.length\n    }\n  });\n}\n\nif (bonds.length > 0) {\n  const bondRows = bonds.map((b) => {\n    const isOffboarding = b.offboarding_alert_flag === true || b.offboarding_alert_flag === 1 || String(b.alert_flag || '').toUpperCase() === 'OFFBOARDING_ALERT' || String(b.alert_type || '').toUpperCase() === 'OFFBOARDING_ALERT' || (b.employment_status && String(b.employment_status).toUpperCase() !== 'ACTIVE');\n    const badge = isOffboarding\n      ? '<span style=\"color:#7A1C24;font-weight:bold;\">OFFBOARDING ALERT</span>'\n      : '<span style=\"color:#334155;font-weight:bold;\">BOND EXPIRING</span>';\n    return `\n      <tr>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${badge}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(b.nik || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(b.full_name || b.employee_name || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(b.employment_status || 'ACTIVE')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(b.training_title || '-')}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;\">${esc(String(b.bond_end || '-').slice(0, 10))}</td>\n        <td style=\"padding:8px;border:1px solid #CBD5E1;font-weight:700;\">${esc(formatIdr(b.bond_amount_idr ?? b.cost_idr))}</td>\n      </tr>\n    `;\n  }).join('');\n\n  output.push({\n    json: {\n      send: true,\n      to: hrisAlertEmail,\n      subject: `[IKPP HRIS] Alert Ikatan Dinas (Service Bonds) (${todayStr}) — ${bonds.length} Karyawan`,\n      html: `\n        <div style=\"font-family:Arial,sans-serif;color:#0F172A;max-width:960px;\">\n          <h2 style=\"color:#7A1C24;border-bottom:2px solid #7A1C24;padding-bottom:6px;\">Alert Ikatan Dinas (Service Bonds) — ${esc(todayStr)}</h2>\n          <p>Mohon tindak lanjut HRIS / HRBP untuk karyawan dengan status <strong>OFFBOARDING_ALERT</strong> (resign/mutasi sebelum masa Ikatan Dinas berakhir) atau masa ikatan mendekati akhir:</p>\n          <table style=\"width:100%;border-collapse:collapse;font-size:13px;\">\n            <thead>\n              <tr style=\"background:#F1F5F9;text-align:left;\">\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Alert</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">NIK</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Nama</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Status SAP</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Judul Training</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Akhir Ikatan</th>\n                <th style=\"padding:8px;border:1px solid #CBD5E1;\">Nilai Ikatan</th>\n              </tr>\n            </thead>\n            <tbody>${bondRows}</tbody>\n          </table>\n          <p style=\"margin-top:16px;\"><a href=\"${esc(appBaseUrl)}/service-bonds\" style=\"background:#7A1C24;color:#FFFFFF;padding:10px 16px;text-decoration:none;border-radius:4px;font-weight:bold;\">Buka Pelacak Ikatan Dinas</a></p>\n        </div>\n      `,\n      alert_type: 'service_bond',\n      item_count: bonds.length\n    }\n  });\n}\n\nreturn output;"
+      },
+      "id": "a1b2c3d4-0404-4000-8000-000000000003",
+      "name": "Build Cert & Service Bond Alert Digests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-cert-bond-send",
+              "leftValue": "={{ $json.send }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0404-4000-8000-000000000004",
+      "name": "Has Cert or Bond Alerts?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.SMTP_FROM || 'academy@ikpp.co.id' }}",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0404-4000-8000-000000000005",
+      "name": "Send Cert & Bond Alert Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        240
+      ],
+      "credentials": {
+        "smtp": {
+          "id": "ikpp-exchange-smtp",
+          "name": "IKPP Exchange SMTP Relay"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Daily 07:30 WIB": {
+      "main": [
+        [
+          {
+            "node": "Fetch Cert & Service Bond Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Cert & Service Bond Alerts": {
+      "main": [
+        [
+          {
+            "node": "Build Cert & Service Bond Alert Digests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Cert & Service Bond Alert Digests": {
+      "main": [
+        [
+          {
+            "node": "Has Cert or Bond Alerts?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Cert or Bond Alerts?": {
+      "main": [
+        [
+          {
+            "node": "Send Cert & Bond Alert Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Jakarta",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "last"
+  },
+  "versionId": "44444444-4444-4444-8444-444444444404",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "ikpp-td-platform"
+  },
+  "tags": [
+    {
+      "name": "ikpp-td"
+    },
+    {
+      "name": "cert-and-bonds"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+# Dependencies & builds
+node_modules/
+dist/
+build/
+.vite/
+
+# Local databases & env
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.local
+
+# Home directory / system / agent artifacts
+.agents/
+.android/
+.bash_logout
+.bashrc
+.cache/
+.config/
+.gemini/
+.gitconfig
+.gradle/
+.local/
+.npm/
+.profile
+upload/
+SKILL.md
+*.log

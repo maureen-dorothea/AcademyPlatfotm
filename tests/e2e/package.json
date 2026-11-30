@@ -1,0 +1,20 @@
+{
+  "name": "ikpp-td-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Opaque-box 4-tier E2E test suite for PT. IKPP T&D Digital Automation Platform (SOP DR/OP/02)",
+  "scripts": {
+    "test:tier1": "node --test --test-concurrency=1 --test-reporter=spec tier1/*.test.mjs",
+    "test:tier2": "node --test --test-concurrency=1 --test-reporter=spec tier2/*.test.mjs",
+    "test:tier3": "node --test --test-concurrency=1 --test-reporter=spec tier3/*.test.mjs",
+    "test:tier4": "node --test --test-concurrency=1 --test-reporter=spec tier4/*.test.mjs",
+    "test": "npm run test:tier1 && npm run test:tier2 && npm run test:tier3 && npm run test:tier4"
+  },
+  "dependencies": {
+    "pdf-lib": "^1.17.1",
+    "playwright-core": "^1.65.1",
+    "xlsx": "^0.18.5",
+    "yaml": "^2.9.1"
+  }
+}

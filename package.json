@@ -1,0 +1,26 @@
+{
+  "name": "ikpp-td-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PT. Indah Kiat Pulp & Paper Tbk. — T&D Digital Automation Platform (SOP DR/OP/02)",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "install:all": "npm --prefix server install && ([ ! -f client/package.json ] || npm --prefix client install) && ([ ! -f tests/e2e/package.json ] || npm --prefix tests/e2e install)",
+    "dev": "npm --prefix server run dev",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "[ -f client/package.json ] && npm --prefix client run dev || echo 'client/ not yet initialized'",
+    "build": "npm --prefix server run build && ([ ! -f client/package.json ] || npm --prefix client run build)",
+    "start": "npm --prefix server run start",
+    "seed": "npm --prefix server run seed",
+    "test": "npm --prefix server test && ([ ! -f client/package.json ] || npm --prefix client test --if-present)",
+    "test:e2e": "npm --prefix tests/e2e test",
+    "test:e2e:tier1": "npm --prefix tests/e2e run test:tier1",
+    "test:e2e:tier2": "npm --prefix tests/e2e run test:tier2",
+    "test:e2e:tier3": "npm --prefix tests/e2e run test:tier3",
+    "test:e2e:tier4": "npm --prefix tests/e2e run test:tier4",
+    "docker:up": "docker compose -f infra/docker-compose.yml up -d --build",
+    "docker:down": "docker compose -f infra/docker-compose.yml down"
+  }
+}

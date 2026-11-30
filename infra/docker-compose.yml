@@ -1,0 +1,131 @@
+name: ikpp-td-platform
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ikpp_td}
+      POSTGRES_USER: ${POSTGRES_USER:-ikpp_td_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      TZ: ${TZ:-Asia/Jakarta}
+      PGTZ: ${TZ:-Asia/Jakarta}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - td_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ikpp_td_user} -d ${POSTGRES_DB:-ikpp_td}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  app:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 3000
+      TZ: ${TZ:-Asia/Jakarta}
+      DB_CLIENT: ${DB_CLIENT:-postgres}
+      DATABASE_URL: postgres://${POSTGRES_USER:-ikpp_td_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-ikpp_td}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-12h}
+      QR_HMAC_SECRET: ${QR_HMAC_SECRET:?QR_HMAC_SECRET is required}
+      N8N_API_KEY: ${N8N_API_KEY:?N8N_API_KEY is required}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:3000}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-academy@ikpp.co.id}
+      SEED_ON_BOOT: ${SEED_ON_BOOT:-false}
+    networks:
+      - td_internal
+      - td_edge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  n8n:
+    image: n8nio/n8n:1.88.0
+    restart: unless-stopped
+    ports:
+      - "${N8N_PORT:-5678}:5678"
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      GENERIC_TIMEZONE: ${TZ:-Asia/Jakarta}
+      TZ: ${TZ:-Asia/Jakarta}
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: 5678
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-http}
+      WEBHOOK_URL: ${N8N_WEBHOOK_URL:-http://localhost:5678/}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?N8N_ENCRYPTION_KEY is required}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_PERSONALIZATION_ENABLED: "false"
+      # Required in n8n 1.x so workflow expressions can read $env.N8N_API_KEY, $env.APP_BASE_URL, etc.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      N8N_API_KEY: ${N8N_API_KEY:?N8N_API_KEY is required}
+      APP_INTERNAL_URL: ${APP_INTERNAL_URL:-http://app:3000}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:3000}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-academy@ikpp.co.id}
+      TD_ADMIN_EMAIL: ${TD_ADMIN_EMAIL:-academy-admin@ikpp.co.id}
+      GA_CATERING_EMAIL: ${GA_CATERING_EMAIL:-ga-catering@ikpp.co.id}
+      HRIS_ALERT_EMAIL: ${HRIS_ALERT_EMAIL:-hris-ops@ikpp.co.id}
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n:/home/node/workflows:ro
+    networks:
+      - td_internal
+      - td_edge
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  mailpit:
+    image: axllent/mailpit:v1.22
+    profiles: ["dev"]
+    restart: unless-stopped
+    ports:
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+      TZ: ${TZ:-Asia/Jakarta}
+    networks:
+      - td_internal
+      - td_edge
+
+networks:
+  td_internal:
+    driver: bridge
+    internal: true
+  td_edge:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  n8n_data:
