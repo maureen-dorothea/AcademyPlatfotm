@@ -282,12 +282,16 @@ export class ApiError extends Error {
 }
 
 const TOKEN_KEY = 'ikpp_td_token';
+const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 
 export function getStoredToken(): string | null {
   try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
+    const existing = localStorage.getItem(TOKEN_KEY);
+    if (existing) return existing;
+    if (IS_DEMO_MODE) return 'demo-token';
     return null;
+  } catch {
+    return IS_DEMO_MODE ? 'demo-token' : null;
   }
 }
 
@@ -315,6 +319,11 @@ export async function apiFetch<T>(
   path: string,
   options: RequestInit & { skipAuth?: boolean } = {}
 ): Promise<T> {
+  if (IS_DEMO_MODE) {
+    const { demoApiFetch } = await import('./demoMock');
+    return demoApiFetch<T>(path, options);
+  }
+
   const { skipAuth, headers: customHeaders, ...rest } = options;
   const headers = new Headers(customHeaders);
   if (!skipAuth) {
